@@ -604,7 +604,8 @@ const CSS = `
   .schakelaar.aan span { transform: translateX(20px); }
   .tabelvak { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  thead th { font-size: 13px; font-weight: 500; color: var(--secondary-text-color); padding: 4px 6px 8px; width: 96px; min-width: 72px; overflow-wrap: anywhere; vertical-align: bottom; }
+  /* break-word: de kolom groeit mee met het langste woord, zodat een naam heel blijft. */
+  thead th { font-size: 13px; font-weight: 500; color: var(--secondary-text-color); padding: 4px 6px 8px; width: 96px; min-width: 72px; overflow-wrap: break-word; vertical-align: bottom; }
   tbody th { text-align: left; font-weight: 400; padding: 10px 8px 10px 0; min-width: 130px; }
   tbody tr { border-top: 1px solid var(--tb-rand); }
   th span { display: block; font-size: 13px; font-weight: 400; color: var(--secondary-text-color); line-height: 1.4; margin-top: 2px; }
