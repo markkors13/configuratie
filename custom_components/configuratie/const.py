@@ -6,6 +6,7 @@ DOMAIN = "configuratie"
 
 OPSLAG_VERSIE = 1
 OPSLAG_MELDINGEN = f"{DOMAIN}.meldingen"
+OPSLAG_SENSOREN = f"{DOMAIN}.sensoren"
 
 # Hier melden andere integraties hun meldingen aan (zie meldingen.py). Los van
 # DOMAIN, zodat de volgorde van laden niet uitmaakt.

@@ -7,6 +7,9 @@ eigen instelling als Configuratie er niet is.
 Meldingen: andere integraties melden hun soorten aan (zie meldingen.py) en vragen
 met `hass.data["configuratie"]["ontvangers"](domein, soort)` naar welke telefoons
 een melding gaat.
+
+Sensoren: Configuratie werkt een gedeelde sensor bij in de config entries van de
+integraties die hem gebruiken (zie sensoren.py). Die hoeven daar niets voor te doen.
 """
 
 from __future__ import annotations
@@ -46,6 +49,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket_api.async_register_command(hass, ws_melding_telefoon)
     websocket_api.async_register_command(hass, ws_melding_soort)
     websocket_api.async_register_command(hass, ws_melding_test)
+    websocket_api.async_register_command(hass, ws_sensoren)
+    websocket_api.async_register_command(hass, ws_sensor_zetten)
+    websocket_api.async_register_command(hass, ws_sensor_gelijk)
     # Een statisch pad kan maar één keer per HA-run geregistreerd worden.
     await hass.http.async_register_static_paths(
         [StaticPathConfig(PANEEL_STATISCH, str(FRONTEND_MAP), cache_headers=False)]
@@ -166,6 +172,68 @@ async def ws_melding_test(
     connection.send_result(msg["id"])
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/sensoren"})
+@websocket_api.async_response
+async def ws_sensoren(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """De gedeelde sensoren en welke integraties ze gebruiken."""
+    if (beheer := _beheer(hass, connection, msg)) is not None:
+        connection.send_result(msg["id"], await beheer.sensoren.async_paneel())
+
+
+async def _sensor_wijzigen(
+    connection: websocket_api.ActiveConnection, msg: dict[str, Any], beheer: Beheer, wijziging: Any
+) -> None:
+    try:
+        mislukt = await wijziging
+    except ValueError as err:
+        connection.send_error(msg["id"], "ongeldig", str(err))
+        return
+    connection.send_result(
+        msg["id"], {**await beheer.sensoren.async_paneel(), "herladen_mislukt": mislukt}
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/sensor_zetten",
+        vol.Required("rol"): str,
+        vol.Required("waarde"): vol.Any(str, int),
+    }
+)
+@websocket_api.async_response
+async def ws_sensor_zetten(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Kies een gedeelde sensor en werk de integraties bij die hem gebruiken."""
+    if (beheer := _beheer(hass, connection, msg)) is not None:
+        await _sensor_wijzigen(
+            connection, msg, beheer, beheer.sensoren.async_zet(msg["rol"], msg["waarde"])
+        )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/sensor_gelijk",
+        vol.Required("rol"): str,
+        vol.Required("domein"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_sensor_gelijk(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Laat een integratie die afwijkt de gedeelde sensor gebruiken."""
+    if (beheer := _beheer(hass, connection, msg)) is not None:
+        await _sensor_wijzigen(
+            connection, msg, beheer, beheer.sensoren.async_gelijk(msg["rol"], msg["domein"])
+        )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     beheer = Beheer(hass)
     await beheer.async_start()
@@ -186,7 +254,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         frontend_url_path=PANEEL_URL,
         webcomponent_name=PANEEL_COMPONENT,
         sidebar_title="Configuratie",
-        sidebar_icon="mdi:home-cog",
+        sidebar_icon="mdi:tune-variant",
         module_url=f"{PANEEL_STATISCH}/{PANEEL_BESTAND}?v={versie}",
         require_admin=True,
         **extra,

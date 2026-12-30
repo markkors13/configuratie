@@ -14,6 +14,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, GEGEVENS_VERSIE, OPSLAG_VERSIE
 from .meldingbeheer import MeldingBeheer
+from .sensorbeheer import SensorBeheer
 from .tarieven import bronnen, controleer, geldend, leeg, prijs
 
 
@@ -22,6 +23,7 @@ class Beheer:
         self.hass = hass
         self.instellingen: dict[str, Any] = leeg()
         self.meldingen = MeldingBeheer(hass)
+        self.sensoren = SensorBeheer(hass)
         self._store: Store[dict[str, Any]] = Store(hass, OPSLAG_VERSIE, DOMAIN)
         self._luisteraars: list[Callable[[], None]] = []
         self._stop_bronnen: CALLBACK_TYPE | None = None
@@ -33,6 +35,7 @@ class Beheer:
             # mislukt het laden en vallen andere integraties terug op zichzelf.
             self.instellingen = controleer(bewaard)
         await self.meldingen.async_start()
+        await self.sensoren.async_start()
         self._deel()
         self._volg_bronnen()
         # Om middernacht kan een volgend tarief ingaan.
@@ -46,6 +49,7 @@ class Beheer:
                 stop()
         self._stop_bronnen = self._stop_dag = None
         self.hass.data.pop(DOMAIN, None)
+        self.sensoren.stop()
         await self.meldingen.async_stop()
 
     async def async_opslaan(self, ruw: dict[str, Any]) -> None:

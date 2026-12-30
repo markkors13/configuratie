@@ -4,8 +4,8 @@
  * Eén bestand zonder build-stap of externe bibliotheken, in dezelfde stijl als
  * de Laadplanner, Energie, Warmtepomp, Zonnepanelen en Woning.
  *
- * Hier staan de tarieven die de andere integraties gebruiken, en welke telefoon
- * welke melding krijgt. Alleen voor beheerders. Elke wijziging wordt meteen
+ * Hier staan de tarieven die de andere integraties gebruiken, welke telefoon
+ * welke melding krijgt en welke sensoren ze delen. Alleen voor beheerders. Elke wijziging wordt meteen
  * opgeslagen.
  */
 
@@ -32,6 +32,9 @@ export const leesGetal = (tekst) => {
   return /^-?(\d+\.?\d*|\.\d+)$/.test(t) ? Number(t) : NaN;
 };
 
+const opsomming = (namen) =>
+  namen.length < 2 ? namen.join("") : `${namen.slice(0, -1).join(", ")} en ${namen.at(-1)}`;
+
 const datum = (iso) => {
   const [j, m, d] = iso.split("-").map(Number);
   return new Date(j, m - 1, d).toLocaleDateString("nl-NL", { day: "numeric", month: "long", year: "numeric" });
@@ -50,7 +53,17 @@ const SOORTEN = {
 const TABS = [
   ["tarieven", "Tarieven"],
   ["meldingen", "Meldingen"],
+  ["sensoren", "Sensoren"],
 ];
+const SENSORGROEPEN = {
+  net: ["Net en huis"],
+  zon: ["Zonnepanelen"],
+  verwachting: ["Zonverwachting per dag"],
+  weer: ["Weer"],
+  laadplanner: ["Van de Laadplanner", "Stel je in bij de opties van de Laadplanner. De andere integraties gaan vanzelf mee."],
+  warmtepomp: ["Van de Warmtepomp", "Stel je in bij de opties van de Warmtepomp. De andere integraties gaan vanzelf mee."],
+};
+const EENHEDEN = { vermogen: ["W", "kW"], stroom: ["A"], energie: ["Wh", "kWh", "MWh"] };
 const CONTRACTEN = { energie: "Stroom en gas samen", water: "Water" };
 
 class ConfiguratiePanel extends HTMLElement {
@@ -67,6 +80,10 @@ class ConfiguratiePanel extends HTMLElement {
     this._tests = {};
     // Aantal wijzigingen dat nog onderweg is.
     this._onderweg = 0;
+    // Tabblad Sensoren; open keuze: {rol, waarde, fout}.
+    this._sensoren = null;
+    this._sensorForm = null;
+    this._sensorBezig = false;
   }
 
   set hass(hass) {
@@ -76,7 +93,7 @@ class ConfiguratiePanel extends HTMLElement {
     if (eerste) {
       this._bouw();
       this._laad();
-      if (this._tab === "meldingen") this._laadMeldingen();
+      this._laadTab();
       return;
     }
     // Een prijs is veranderd: opnieuw ophalen, maar niet onder het typen.
@@ -109,7 +126,7 @@ class ConfiguratiePanel extends HTMLElement {
     if (this._form) this._leesFormulier();
     else this._laad();
     this._render();
-    if (this._tab === "meldingen") this._laadMeldingen();
+    this._laadTab();
   }
 
   // Andere panelen verwijzen naar /configuratie#meldingen.
@@ -143,9 +160,11 @@ class ConfiguratiePanel extends HTMLElement {
     root.addEventListener("click", (ev) => this._klik(ev));
     root.addEventListener("submit", (ev) => {
       ev.preventDefault();
+      if (this._tab === "sensoren") return void this._bewaarSensor();
       this._bewaarFormulier();
     });
     root.addEventListener("change", (ev) => {
+      if (ev.target.name === "sensor") this._sensorForm.waarde = ev.target.value;
       if (ev.target.name !== "wijze") return;
       this._leesFormulier();
       this._render();
@@ -192,6 +211,7 @@ class ConfiguratiePanel extends HTMLElement {
     if (!doel || doel.disabled) return;
     const { actie, soort, index } = doel.dataset;
     if (actie === "tab") return void this._naarTab(doel.dataset.waarde);
+    if (actie.startsWith("sensor")) return void this._sensorKlik(actie, doel.dataset);
     if (actie.startsWith("melding")) return void this._meldingKlik(actie, doel.dataset);
     if (actie === "opnieuw") return void this._laad();
     if (actie === "annuleer") {
@@ -226,10 +246,148 @@ class ConfiguratiePanel extends HTMLElement {
     if (this._form) this._leesFormulier();
     this._tab = tab;
     history.replaceState(history.state, "", `#${tab}`);
-    if (tab === "meldingen") this._laadMeldingen();
+    this._laadTab();
     this._render();
     this.shadowRoot.querySelector(".scroll").scrollTop = 0;
     this._tabs.querySelector(".actief").focus({ preventScroll: true });
+  }
+
+  _laadTab() {
+    if (this._tab === "meldingen") this._laadMeldingen();
+    if (this._tab === "sensoren") this._laadSensoren();
+  }
+
+  // -- sensoren ---------------------------------------------------------------
+
+  async _laadSensoren() {
+    try {
+      this._sensoren = await this._hass.callWS({ type: "configuratie/sensoren" });
+      this._sensorFout = null;
+    } catch (err) {
+      this._sensorFout = foutTekst(err);
+    }
+    this._render();
+  }
+
+  _sensorKlik(actie, { rol, domein }) {
+    if (actie === "sensoren-opnieuw") return this._laadSensoren();
+    if (this._sensorBezig) return;
+    if (actie === "sensor-gelijk") {
+      return this._stuurSensor({ type: "configuratie/sensor_gelijk", rol, domein });
+    }
+    this._sensorForm = actie === "sensor-wijzig"
+      ? { rol, waarde: String(this._sensoren.rollen.find((r) => r.id === rol).waarde ?? "") }
+      : null;
+    this._sensorBericht = null;
+    this._render();
+    this._main.querySelector("[name=sensor]")?.focus({ preventScroll: true });
+  }
+
+  _bewaarSensor() {
+    if (this._sensorBezig) return;
+    const f = this._sensorForm;
+    const rol = this._sensoren.rollen.find((r) => r.id === f.rol);
+    f.waarde = this._main.querySelector("[name=sensor]").value;
+    const waarde = rol.soort === "ampere" ? Number(f.waarde) : f.waarde;
+    if (!waarde || (rol.soort === "ampere" && !Number.isInteger(waarde))) {
+      f.fout = rol.soort === "ampere" ? "Vul een heel getal in" : "Kies een sensor";
+      return this._render();
+    }
+    return this._stuurSensor({ type: "configuratie/sensor_zetten", rol: f.rol, waarde });
+  }
+
+  async _stuurSensor(bericht) {
+    this._sensorBezig = true;
+    this._sensorBericht = null;
+    if (this._sensorForm) this._sensorForm.fout = null;
+    this._render();
+    try {
+      const antwoord = await this._hass.callWS(bericht);
+      this._sensoren = antwoord;
+      this._sensorForm = null;
+      this._sensorFout = null;
+      const mislukt = antwoord.herladen_mislukt.map((d) => this._integratie(d));
+      this._sensorBericht = mislukt.length
+        ? { fout: true, tekst: `Opgeslagen, maar herladen mislukte voor ${opsomming(mislukt)}. Kijk bij Apparaten en diensten.` }
+        : { tekst: "Opgeslagen." };
+    } catch (err) {
+      if (this._sensorForm) this._sensorForm.fout = foutTekst(err);
+      else this._sensorBericht = { fout: true, tekst: `Niet gelukt: ${foutTekst(err)}` };
+    }
+    this._sensorBezig = false;
+    this._render();
+  }
+
+  _integratie(domein) {
+    return this._sensoren.integraties[domein] || domein;
+  }
+
+  // Entiteiten die passen: zelfde eenheid als de huidige sensor.
+  _sensorKeuzes(rol) {
+    const eenheid = (id) => this._hass.states[id]?.attributes.unit_of_measurement;
+    const goed = EENHEDEN[rol.soort] || [];
+    const nu = goed.includes(eenheid(rol.waarde)) ? [eenheid(rol.waarde)] : goed;
+    const lijst = Object.values(this._hass.states)
+      .filter((s) => (rol.soort === "weer" ? s.entity_id.startsWith("weather.") : s.entity_id.startsWith("sensor.") && nu.includes(s.attributes.unit_of_measurement)))
+      .map((s) => [s.entity_id, s.attributes.friendly_name || s.entity_id])
+      .sort((a, b) => a[1].localeCompare(b[1], "nl"));
+    if (rol.waarde && !lijst.some(([id]) => id === rol.waarde)) lijst.unshift([rol.waarde, `${rol.waarde} (niet gevonden)`]);
+    // Twee sensoren met dezelfde naam zijn alleen aan hun id te onderscheiden.
+    const aantal = {};
+    for (const [, naam] of lijst) aantal[naam] = (aantal[naam] || 0) + 1;
+    return lijst.map(([id, naam]) => [id, aantal[naam] > 1 ? `${naam} (${id})` : naam]);
+  }
+
+  _sensorenTab() {
+    const fout = this._sensorFout
+      ? `<section class="kaart waarschuwing" role="alert">Sensoren laden mislukt: ${esc(this._sensorFout)} <button class="link" data-actie="sensoren-opnieuw">Opnieuw</button></section>`
+      : "";
+    const d = this._sensoren;
+    if (!d) return fout || '<section class="kaart">Laden…</section>';
+    const b = this._sensorBericht;
+    return `${fout}
+      ${b ? `<section class="kaart vast ${b.fout ? "waarschuwing" : ""}" role="${b.fout ? "alert" : "status"}">${esc(b.tekst)}</section>` : ""}
+      <section class="kaart"><p class="sub kaal">Een sensor die meerdere integraties gebruiken, kies je hier één keer. Wijzig je hem, dan krijgen de integraties die hem gebruiken de nieuwe sensor en worden ze kort herladen. Wijkt een integratie af, dan blijft haar eigen keuze staan.</p></section>
+      ${Object.entries(SENSORGROEPEN).map(([groep, [naam, uitleg]]) => {
+        const rollen = d.rollen.filter((r) => r.groep === groep);
+        return rollen.length ? `<section class="kaart"><h2>${naam}</h2>${uitleg ? `<p class="sub">${uitleg}</p>` : ""}${rollen.map((r) => this._sensorRij(r)).join("")}</section>` : "";
+      }).join("")}`;
+  }
+
+  _sensorRij(r) {
+    const volgers = r.gebruikers.filter((g) => g.volgt).map((g) => this._integratie(g.domein));
+    if (this._sensorForm?.rol === r.id) return `<div class="tarief open">${this._sensorFormulier(r, volgers)}</div>`;
+    const s = this._hass.states[r.waarde];
+    const wat = r.soort === "ampere"
+      ? [`${esc(r.waarde)} A`, ""]
+      : r.waarde ? [esc(s?.attributes.friendly_name || r.waarde), s ? esc(r.waarde) : "niet gevonden in Home Assistant"] : ["niet ingesteld", ""];
+    const uit = this._sensorForm || this._sensorBezig ? "disabled" : "";
+    const anders = r.gebruikers.filter((g) => !g.volgt).map((g) => {
+      const naam = esc(this._integratie(g.domein));
+      const eigen = g.eigen === null ? "gebruikt deze sensor niet" : `gebruikt ${esc(g.eigen)}${r.soort === "ampere" ? " A" : ""}`;
+      return `<div class="afwijking"><span class="sub">${naam} ${eigen}</span>
+        <button class="link" data-actie="sensor-gelijk" data-rol="${r.id}" data-domein="${esc(g.domein)}" aria-label="${esc(r.naam)}: ${naam} gelijkmaken" ${uit}>Gelijkmaken</button></div>`;
+    }).join("");
+    return `<div class="tarief">
+      <div class="wanneer"><span>${esc(r.naam)}</span></div>
+      <div class="wat"><div>${wat[0]}</div>${wat[1] ? `<div class="sub">${wat[1]}</div>` : ""}
+        ${volgers.length ? `<div class="sub">${r.bron ? "Ook in" : "Voor"} ${esc(opsomming(volgers))}</div>` : ""}</div>
+      ${r.bron ? "<span></span>" : `<button class="link" data-actie="sensor-wijzig" data-rol="${r.id}" aria-label="${esc(r.naam)} wijzigen" ${uit}>Wijzigen</button>`}
+      ${anders}</div>`;
+  }
+
+  _sensorFormulier(r, volgers) {
+    const f = this._sensorForm;
+    const uit = this._sensorBezig ? "disabled" : "";
+    const veld = r.soort === "ampere"
+      ? `<input name="sensor" type="number" min="10" max="80" step="1" inputmode="numeric" value="${esc(f.waarde)}" ${uit}>`
+      : `<select name="sensor" ${uit}><option value="">Kies een sensor</option>${this._sensorKeuzes(r).map(([id, naam]) => `<option value="${esc(id)}" ${id === f.waarde ? "selected" : ""}>${esc(naam)}</option>`).join("")}</select>`;
+    return `<form novalidate>
+      <label class="veld"><span>${esc(r.naam)}${r.soort === "ampere" ? " (A)" : ""}</span>${veld}
+        <small>${volgers.length ? `Wordt aangepast in en herlaadt: ${esc(opsomming(volgers))}.` : "Geen integratie gebruikt deze nu."}</small></label>
+      ${f.fout ? `<p class="fout" role="alert">${esc(f.fout)}</p>` : ""}
+      <div class="knoppen"><button class="knop" ${uit}>${this._sensorBezig ? "Bezig…" : "Opslaan"}</button>
+        <button type="button" class="knop licht" data-actie="sensor-annuleer" ${uit}>Annuleren</button></div></form>`;
   }
 
   // -- meldingen --------------------------------------------------------------
@@ -446,6 +604,7 @@ class ConfiguratiePanel extends HTMLElement {
     if (!this._main) return;
     this._tabs.innerHTML = TABS.map(([id, naam]) => `<button role="tab" aria-selected="${id === this._tab}" class="${id === this._tab ? "actief" : ""}" data-actie="tab" data-waarde="${id}">${naam}</button>`).join("");
     if (this._tab === "meldingen") return this._zetMeldingen();
+    if (this._tab === "sensoren") return void (this._main.innerHTML = this._sensorenTab());
     if (!this._data) {
       this._main.innerHTML = this._fout
         ? `<section class="kaart waarschuwing">Tarieven laden mislukt: ${esc(this._fout)} <button class="link" data-actie="opnieuw">Opnieuw</button></section>`
@@ -558,7 +717,7 @@ const CSS = `
   }
   .titel { font-size: 20px; margin-left: 4px; }
   .tabs {
-    flex: none; display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px;
+    flex: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
     padding: 8px max(8px, calc((100% - 944px) / 2));
     background: var(--primary-background-color); border-bottom: 1px solid var(--tb-rand);
   }
@@ -614,6 +773,9 @@ const CSS = `
   .vink span { width: 22px; height: 22px; border-radius: 5px; border: 2px solid var(--secondary-text-color); position: relative; }
   .vink.aan span { background: var(--tb-groen-vol); border-color: var(--tb-groen-vol); }
   .vink.aan span::after { content: ""; position: absolute; left: 5px; top: 1px; width: 5px; height: 10px; border: solid var(--tb-op-groen); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  .kaal { margin: 0; }
+  .afwijking span { overflow-wrap: anywhere; }
+  .afwijking { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-left: 10px; border-left: 3px solid var(--warning-color, #e6a100); }
   .velden { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 16px; }
   fieldset { border: none; padding: 0; margin: 14px 0 0; }
   legend { font-size: 14px; font-weight: 500; padding: 0; margin-bottom: 8px; }

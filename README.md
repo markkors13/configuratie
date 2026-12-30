@@ -1,8 +1,8 @@
 # Configuratie
 
 Home Assistant-integratie voor instellingen die meerdere eigen integraties
-delen: de tarieven van stroom, teruglevering, gas en water, en welke telefoon welke
-melding krijgt. Je stelt ze in het zijbalkpaneel in (alleen voor beheerders).
+delen: de tarieven van stroom, teruglevering, gas en water, welke telefoon welke
+melding krijgt, en de sensoren die ze samen gebruiken. Je stelt ze in het zijbalkpaneel in (alleen voor beheerders).
 
 ## Tarieven
 
@@ -35,7 +35,26 @@ er een testmelding naartoe.
 
 Wanneer een melding ontstaat, stel je in de integratie zelf in.
 
-## Sensoren
+## Gedeelde sensoren
+
+In het tabblad **Sensoren** kies je één keer de sensoren die meerdere integraties
+gebruiken: netvermogen, vermogen en stroom per fase, hoofdzekering, thuisverbruik,
+zonnepanelen, zonverwachting en weer.
+
+- Elke integratie houdt haar eigen instelling en werkt dus ook zonder
+  Configuratie. Wijzig je een gedeelde sensor, dan past Configuratie hem aan in de
+  integraties die de oude gebruikten en herlaadt ze.
+- Een integratie met een andere sensor wijkt bewust af en verandert niet. Met
+  *Gelijkmaken* laat je haar de gedeelde sensor gebruiken.
+- Sensoren van de laadpaal, auto en warmtepomp stel je in bij de Laadplanner en
+  Warmtepomp; Woning en Zonnepanelen gaan vanzelf mee.
+- De nieuwe sensor moet dezelfde eenheid hebben als de huidige.
+
+De eerste keer neemt Configuratie over wat de meeste integraties gebruiken. Daarbij
+verandert er niets in die integraties. Welke instelling bij welke integratie hoort,
+staat in `sensoren.py`.
+
+## Prijssensoren
 
 `sensor.totale_stroomprijs`, `sensor.totale_gasprijs`,
 `sensor.totale_terugleverprijs` en `sensor.totale_waterprijs`, te kiezen als prijs in
@@ -80,7 +99,7 @@ pip install -r requirements_test.txt
 pytest
 ```
 
-De tests dekken `tarieven.py` en `meldingen.py` en draaien zonder Home Assistant.
+De tests dekken `tarieven.py`, `meldingen.py` en `sensoren.py` en draaien zonder Home Assistant.
 
 ## Licentie
 
