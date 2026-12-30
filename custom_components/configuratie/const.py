@@ -5,6 +5,11 @@ from __future__ import annotations
 DOMAIN = "configuratie"
 
 OPSLAG_VERSIE = 1
+OPSLAG_MELDINGEN = f"{DOMAIN}.meldingen"
+
+# Hier melden andere integraties hun meldingen aan (zie meldingen.py). Los van
+# DOMAIN, zodat de volgorde van laden niet uitmaakt.
+MELDINGEN_REGISTER = "configuratie_meldingen"
 
 # Vorm van wat andere integraties in `hass.data["configuratie"]` lezen. Alleen
 # ophogen als een bestaand veld verandert; nieuwe velden mogen er zo bij.

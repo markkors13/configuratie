@@ -4,8 +4,9 @@
  * Eén bestand zonder build-stap of externe bibliotheken, in dezelfde stijl als
  * de Laadplanner, Energie, Warmtepomp, Zonnepanelen en Woning.
  *
- * Hier staan de tarieven die de andere integraties gebruiken. Alleen voor
- * beheerders. Elke wijziging wordt meteen als geheel opgeslagen.
+ * Hier staan de tarieven die de andere integraties gebruiken, en welke telefoon
+ * welke melding krijgt. Alleen voor beheerders. Elke wijziging wordt meteen
+ * opgeslagen.
  */
 
 const esc = (tekst) =>
@@ -46,6 +47,10 @@ const SOORTEN = {
   gas: { naam: "Gas", eenheid: "m³", kleur: "--tb-gas", dynamisch: true },
   water: { naam: "Water", eenheid: "m³", kleur: "--tb-water" },
 };
+const TABS = [
+  ["tarieven", "Tarieven"],
+  ["meldingen", "Meldingen"],
+];
 const CONTRACTEN = { energie: "Stroom en gas samen", water: "Water" };
 
 class ConfiguratiePanel extends HTMLElement {
@@ -56,6 +61,12 @@ class ConfiguratiePanel extends HTMLElement {
     // Open formulier: {soort, index (null = nieuw), waarden, fout, wissen}.
     this._form = null;
     this._bezig = false;
+    this._tab = "tarieven";
+    // Tabblad Meldingen: telefoons, soorten en per telefoon de uitkomst van de test.
+    this._meldingen = null;
+    this._tests = {};
+    // Aantal wijzigingen dat nog onderweg is.
+    this._onderweg = 0;
   }
 
   set hass(hass) {
@@ -65,6 +76,7 @@ class ConfiguratiePanel extends HTMLElement {
     if (eerste) {
       this._bouw();
       this._laad();
+      if (this._tab === "meldingen") this._laadMeldingen();
       return;
     }
     // Een prijs is veranderd: opnieuw ophalen, maar niet onder het typen.
@@ -92,7 +104,18 @@ class ConfiguratiePanel extends HTMLElement {
   }
 
   connectedCallback() {
-    if (this._hass && this._main && !this._form) this._laad();
+    this._tabUitAdres();
+    if (!this._hass || !this._main) return;
+    if (this._form) this._leesFormulier();
+    else this._laad();
+    this._render();
+    if (this._tab === "meldingen") this._laadMeldingen();
+  }
+
+  // Andere panelen verwijzen naar /configuratie#meldingen.
+  _tabUitAdres() {
+    const gevraagd = location.hash.replace("#", "");
+    this._tab = TABS.some(([id]) => id === gevraagd) ? gevraagd : "tarieven";
   }
 
   _prijsSleutel() {
@@ -105,8 +128,11 @@ class ConfiguratiePanel extends HTMLElement {
     const root = this.shadowRoot;
     root.innerHTML = `<style>${CSS}</style>
       <div class="kop"><span class="menu"></span><div class="titel">Configuratie</div></div>
+      <nav class="tabs" role="tablist"></nav>
       <div class="scroll"><main></main></div>`;
     this._main = root.querySelector("main");
+    this._tabs = root.querySelector(".tabs");
+    this._tabUitAdres();
     if (customElements.get("ha-menu-button")) {
       this._menu = document.createElement("ha-menu-button");
       this._menu.hass = this._hass;
@@ -165,6 +191,8 @@ class ConfiguratiePanel extends HTMLElement {
     const doel = ev.target.closest("[data-actie]");
     if (!doel || doel.disabled) return;
     const { actie, soort, index } = doel.dataset;
+    if (actie === "tab") return void this._naarTab(doel.dataset.waarde);
+    if (actie.startsWith("melding")) return void this._meldingKlik(actie, doel.dataset);
     if (actie === "opnieuw") return void this._laad();
     if (actie === "annuleer") {
       this._form = null;
@@ -191,6 +219,112 @@ class ConfiguratiePanel extends HTMLElement {
     } else return;
     this._render();
     this._main.querySelector("form input, form select")?.focus({ preventScroll: true });
+  }
+
+  _naarTab(tab) {
+    // Wat in een open formulier getypt is, blijft staan.
+    if (this._form) this._leesFormulier();
+    this._tab = tab;
+    history.replaceState(history.state, "", `#${tab}`);
+    if (tab === "meldingen") this._laadMeldingen();
+    this._render();
+    this.shadowRoot.querySelector(".scroll").scrollTop = 0;
+    this._tabs.querySelector(".actief").focus({ preventScroll: true });
+  }
+
+  // -- meldingen --------------------------------------------------------------
+
+  async _laadMeldingen() {
+    try {
+      this._meldingen = await this._hass.callWS({ type: "configuratie/meldingen" });
+      this._meldingFout = null;
+    } catch (err) {
+      this._meldingFout = foutTekst(err);
+    }
+    this._render();
+  }
+
+  async _meldingKlik(actie, { dienst, domein, soort, aan }) {
+    if (actie === "meldingen-opnieuw") return this._laadMeldingen();
+    if (actie === "melding-test") {
+      this._tests[dienst] = { tekst: "Versturen…", bezig: true };
+      this._render();
+      try {
+        await this._hass.callWS({ type: "configuratie/melding_test", dienst });
+        this._tests[dienst] = { tekst: "Testmelding verstuurd" };
+      } catch (err) {
+        this._tests[dienst] = { tekst: `Versturen mislukt: ${foutTekst(err)}`, fout: true };
+      }
+      return this._render();
+    }
+    // Het vinkje verandert meteen. Bij snel achter elkaar klikken telt pas het
+    // antwoord op de laatste wijziging, anders springen vinkjes even terug.
+    this._onderweg += 1;
+    const nieuw = aan !== "true";
+    const telefoon = this._meldingen.telefoons.find((t) => t.dienst === dienst);
+    if (actie === "melding-telefoon") telefoon.aan = nieuw;
+    else {
+      const rest = (telefoon.soorten[domein] || []).filter((s) => s !== soort);
+      telefoon.soorten[domein] = nieuw ? [...rest, soort] : rest;
+    }
+    this._render();
+    let antwoord = null;
+    try {
+      antwoord = await this._hass.callWS(
+        actie === "melding-telefoon"
+          ? { type: "configuratie/melding_telefoon", dienst, aan: nieuw }
+          : { type: "configuratie/melding_soort", dienst, domein, soort, aan: nieuw },
+      );
+    } catch (err) {
+      this._wijzigFout = foutTekst(err);
+    }
+    this._onderweg -= 1;
+    if (this._onderweg) return;
+    const fout = this._wijzigFout;
+    this._wijzigFout = null;
+    // Niet bewaard: weer tonen wat er echt staat.
+    if (fout) await this._laadMeldingen();
+    else this._meldingen = antwoord;
+    this._meldingFout = fout || null;
+    this._render();
+  }
+
+  _meldingenTab() {
+    const fout = this._meldingFout
+      ? `<section class="kaart waarschuwing vast" role="alert">Niet gelukt: ${esc(this._meldingFout)} <button class="link" data-actie="meldingen-opnieuw">Opnieuw</button></section>`
+      : "";
+    const m = this._meldingen;
+    if (!m) return fout || '<section class="kaart">Laden…</section>';
+    const actief = m.telefoons.filter((t) => t.aan);
+    return `${fout}
+      <section class="kaart"><h2>Telefoons</h2>
+        ${m.telefoons.map((t) => this._telefoon(t)).join("") || '<p class="sub">Nog geen telefoon met de Home Assistant-app gekoppeld.</p>'}
+        <p class="sub onder">Een nieuwe telefoon krijgt niets tot je hem hier aanzet. Een melding die geen enkele telefoon krijgt, verschijnt in Home Assistant.</p></section>
+      ${!m.integraties.length ? '<section class="kaart"><p class="sub">Er is nog geen integratie die meldingen stuurt.</p></section>'
+      : !actief.length ? '<section class="kaart"><p class="sub">Zet een telefoon aan om te kiezen welke meldingen hij krijgt. Tot die tijd verschijnen meldingen in Home Assistant.</p></section>'
+      : m.integraties.map((i) => this._meldingTabel(i, actief)).join("")}`;
+  }
+
+  _telefoon(t) {
+    const test = this._tests[t.dienst];
+    const sub = [t.gebruiker, t.bereikbaar ? "" : "niet gevonden in Home Assistant"].filter(Boolean).map(esc).join(" · ");
+    return `<div class="telefoon">
+      <div class="wie"><div>${esc(t.naam)}</div>${sub ? `<div class="sub">${sub}</div>` : ""}
+        <div class="sub ${test?.fout ? "fout-tekst" : ""}" role="status">${esc(test?.tekst)}</div></div>
+      ${t.bereikbaar ? `<button class="link" data-actie="melding-test" data-dienst="${esc(t.dienst)}" aria-label="Testmelding sturen naar ${esc(t.naam)}" ${test?.bezig ? "disabled" : ""}>Testmelding</button>` : ""}
+      <button class="schakelaar ${t.aan ? "aan" : ""}" role="switch" aria-checked="${t.aan}" aria-label="Meldingen naar ${esc(t.naam)}" data-actie="melding-telefoon" data-dienst="${esc(t.dienst)}" data-aan="${t.aan}"><span></span></button>
+    </div>`;
+  }
+
+  _meldingTabel(integratie, telefoons) {
+    const kop = telefoons.map((t) => `<th scope="col">${esc(t.gebruiker || t.naam)}${telefoons.filter((x) => x.gebruiker === t.gebruiker).length > 1 && t.gebruiker ? `<span>${esc(t.naam)}</span>` : ""}</th>`).join("");
+    const rijen = integratie.soorten.map((s) => `<tr><th scope="row">${esc(s.naam)}<span>${esc(s.uitleg)}</span></th>
+      ${telefoons.map((t) => {
+        const aan = (t.soorten[integratie.domein] || []).includes(s.id);
+        return `<td><button class="vink ${aan ? "aan" : ""}" role="checkbox" aria-checked="${aan}" aria-label="${esc(s.naam)} naar ${esc(t.naam)}" data-actie="melding-soort" data-dienst="${esc(t.dienst)}" data-domein="${esc(integratie.domein)}" data-soort="${esc(s.id)}" data-aan="${aan}"><span></span></button></td>`;
+      }).join("")}</tr>`).join("");
+    return `<section class="kaart"><h2>${esc(integratie.naam)}</h2>
+      <div class="tabelvak"><table><thead><tr><td></td>${kop}</tr></thead><tbody>${rijen}</tbody></table></div></section>`;
   }
 
   // -- formulier --------------------------------------------------------------
@@ -310,6 +444,8 @@ class ConfiguratiePanel extends HTMLElement {
 
   _render() {
     if (!this._main) return;
+    this._tabs.innerHTML = TABS.map(([id, naam]) => `<button role="tab" aria-selected="${id === this._tab}" class="${id === this._tab ? "actief" : ""}" data-actie="tab" data-waarde="${id}">${naam}</button>`).join("");
+    if (this._tab === "meldingen") return this._zetMeldingen();
     if (!this._data) {
       this._main.innerHTML = this._fout
         ? `<section class="kaart waarschuwing">Tarieven laden mislukt: ${esc(this._fout)} <button class="link" data-actie="opnieuw">Opnieuw</button></section>`
@@ -325,6 +461,16 @@ class ConfiguratiePanel extends HTMLElement {
       ${Object.keys(SOORTEN).map((soort) => this._soortKaart(soort)).join("")}
       ${this._maandKaart()}
       <section class="kaart"><p class="sub">Bedragen zijn inclusief btw. Een tarief gaat vanzelf in op de ingangsdatum; het oudste geldt ook voor de tijd ervoor. Kosten van stroom en gas die Home Assistant al heeft berekend, veranderen niet als je een oud tarief aanpast.</p></section>`;
+  }
+
+  // Opnieuw tekenen zonder de toetsenbordfocus kwijt te raken.
+  _zetMeldingen() {
+    const { actie, dienst, domein, soort } = this.shadowRoot.activeElement?.dataset || {};
+    this._main.innerHTML = this._meldingenTab();
+    if (!actie?.startsWith("melding")) return;
+    [...this._main.querySelectorAll(`[data-actie="${actie}"]`)]
+      .find((el) => el.dataset.dienst === dienst && el.dataset.domein === domein && el.dataset.soort === soort)
+      ?.focus({ preventScroll: true });
   }
 
   _soortKaart(soort) {
@@ -411,12 +557,24 @@ const CSS = `
     background: var(--app-header-background-color, var(--primary-color)); color: var(--app-header-text-color, #fff);
   }
   .titel { font-size: 20px; margin-left: 4px; }
+  .tabs {
+    flex: none; display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px;
+    padding: 8px max(8px, calc((100% - 944px) / 2));
+    background: var(--primary-background-color); border-bottom: 1px solid var(--tb-rand);
+  }
+  .tabs button {
+    min-height: 40px; border-radius: 20px; border: 1px solid var(--tb-rand); padding: 0 6px;
+    background: var(--tb-kaart); color: var(--primary-text-color); font: inherit; font-size: 14px; cursor: pointer;
+  }
+  .tabs button.actief { background: var(--tb-groen-vol); border-color: var(--tb-groen-vol); color: var(--tb-op-groen); font-weight: 500; }
   .scroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
   main { max-width: 960px; margin: 0 auto; padding: 12px 12px calc(24px + env(safe-area-inset-bottom)); display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
   h2 { font-size: 16px; font-weight: 500; margin: 0; display: flex; align-items: center; gap: 8px; }
   .kaart, .tegel { background: var(--tb-kaart); border-radius: var(--ha-card-border-radius, 12px); border: 1px solid var(--tb-rand); padding: 14px 16px; }
   .kaart { box-shadow: var(--ha-card-box-shadow, none); }
   .kaart.waarschuwing { border-color: var(--warning-color, #e6a100); }
+  /* In beeld, ook als het vinkje dat mislukte ver naar beneden staat. */
+  .vast { position: sticky; top: 8px; z-index: 1; }
   .raster { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
   .tegel { padding: 12px 14px; }
   .label { font-size: 12px; color: var(--secondary-text-color); display: flex; align-items: center; gap: 6px; }
@@ -433,6 +591,28 @@ const CSS = `
   .tarief .sub { margin-top: 2px; }
   .wanneer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .wat { overflow-wrap: anywhere; }
+  .telefoon { display: flex; align-items: center; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--tb-rand); font-size: 14px; }
+  .wie { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .wie .sub { margin-top: 2px; }
+  .wie .sub:empty { display: none; }
+  .fout-tekst { color: var(--tb-fout); }
+  .onder { margin-top: 10px; }
+  .schakelaar { flex: none; width: 52px; height: 32px; border-radius: 16px; border: none; padding: 0; background: color-mix(in srgb, var(--secondary-text-color) 45%, transparent); position: relative; cursor: pointer; transition: background .2s; }
+  .schakelaar::after { content: ""; position: absolute; inset: -6px 0; }
+  .schakelaar span { position: absolute; top: 4px; left: 4px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .2s; }
+  .schakelaar.aan { background: var(--tb-groen); }
+  .schakelaar.aan span { transform: translateX(20px); }
+  .tabelvak { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  thead th { font-size: 13px; font-weight: 500; color: var(--secondary-text-color); padding: 4px 6px 8px; width: 96px; min-width: 72px; overflow-wrap: anywhere; vertical-align: bottom; }
+  tbody th { text-align: left; font-weight: 400; padding: 10px 8px 10px 0; min-width: 130px; }
+  tbody tr { border-top: 1px solid var(--tb-rand); }
+  th span { display: block; font-size: 13px; font-weight: 400; color: var(--secondary-text-color); line-height: 1.4; margin-top: 2px; }
+  tbody td { text-align: center; padding: 0; }
+  .vink { width: 48px; height: 48px; padding: 0; background: none; border: none; cursor: pointer; display: inline-grid; place-items: center; border-radius: 8px; }
+  .vink span { width: 22px; height: 22px; border-radius: 5px; border: 2px solid var(--secondary-text-color); position: relative; }
+  .vink.aan span { background: var(--tb-groen-vol); border-color: var(--tb-groen-vol); }
+  .vink.aan span::after { content: ""; position: absolute; left: 5px; top: 1px; width: 5px; height: 10px; border: solid var(--tb-op-groen); border-width: 0 2px 2px 0; transform: rotate(45deg); }
   .velden { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 16px; }
   fieldset { border: none; padding: 0; margin: 14px 0 0; }
   legend { font-size: 14px; font-weight: 500; padding: 0; margin-bottom: 8px; }
@@ -452,8 +632,12 @@ const CSS = `
   .link.gevaar { color: var(--tb-fout); }
   button:disabled { opacity: .45; cursor: default; }
   .fout { color: var(--tb-fout); font-size: 14px; margin: 14px 0 0; }
+  @media (prefers-reduced-motion: reduce) { .schakelaar, .schakelaar span { transition: none; } }
   @media (min-width: 700px) { main { padding: 16px 24px 32px; gap: 16px; } }
   @media (max-width: 560px) {
+    thead th { width: 62px; min-width: 62px; padding: 4px 2px 8px; font-size: 12px; }
+    thead th span { font-size: 12px; }
+    tbody th { min-width: 118px; }
     .tarief { grid-template-columns: minmax(0, 1fr) auto; }
     .wanneer { grid-column: 1; }
     .wat { grid-column: 1; grid-row: 2; }

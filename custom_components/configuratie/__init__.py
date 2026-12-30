@@ -1,8 +1,12 @@
 """Configuratie: instellingen die meerdere eigen integraties delen, op één plek.
 
-Nu de tarieven van stroom, gas en water. Andere integraties lezen ze uit
+Tarieven van stroom, gas en water: andere integraties lezen ze uit
 `hass.data["configuratie"]` (zie tarieven.py voor de vorm) en vallen terug op hun
 eigen instelling als Configuratie er niet is.
+
+Meldingen: andere integraties melden hun soorten aan (zie meldingen.py) en vragen
+met `hass.data["configuratie"]["ontvangers"](domein, soort)` naar welke telefoons
+een melding gaat.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
@@ -31,11 +36,16 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.SENSOR]
 FRONTEND_MAP = Path(__file__).parent / "frontend"
 PANEEL_BESTAND = "configuratie-panel.js"
+DIENST = vol.All(str, vol.Match(r"^notify\.[a-z0-9_]+$"))
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket_api.async_register_command(hass, ws_data)
     websocket_api.async_register_command(hass, ws_opslaan)
+    websocket_api.async_register_command(hass, ws_meldingen)
+    websocket_api.async_register_command(hass, ws_melding_telefoon)
+    websocket_api.async_register_command(hass, ws_melding_soort)
+    websocket_api.async_register_command(hass, ws_melding_test)
     # Een statisch pad kan maar één keer per HA-run geregistreerd worden.
     await hass.http.async_register_static_paths(
         [StaticPathConfig(PANEEL_STATISCH, str(FRONTEND_MAP), cache_headers=False)]
@@ -85,11 +95,82 @@ async def ws_opslaan(
     connection.send_result(msg["id"], _paneel_data(beheer))
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/meldingen"})
+@websocket_api.async_response
+async def ws_meldingen(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Telefoons, aangemelde meldingen en welke telefoon wat krijgt."""
+    if (beheer := _beheer(hass, connection, msg)) is not None:
+        connection.send_result(msg["id"], await beheer.meldingen.async_paneel())
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/melding_telefoon",
+        vol.Required("dienst"): DIENST,
+        vol.Required("aan"): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_melding_telefoon(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    if (beheer := _beheer(hass, connection, msg)) is None:
+        return
+    await beheer.meldingen.async_zet_telefoon(msg["dienst"], msg["aan"])
+    connection.send_result(msg["id"], await beheer.meldingen.async_paneel())
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/melding_soort",
+        vol.Required("dienst"): DIENST,
+        vol.Required("domein"): str,
+        vol.Required("soort"): str,
+        vol.Required("aan"): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_melding_soort(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    if (beheer := _beheer(hass, connection, msg)) is None:
+        return
+    try:
+        await beheer.meldingen.async_zet_soort(msg["dienst"], msg["domein"], msg["soort"], msg["aan"])
+    except ValueError as err:
+        connection.send_error(msg["id"], "ongeldig", str(err))
+        return
+    connection.send_result(msg["id"], await beheer.meldingen.async_paneel())
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/melding_test", vol.Required("dienst"): DIENST}
+)
+@websocket_api.async_response
+async def ws_melding_test(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    if (beheer := _beheer(hass, connection, msg)) is None:
+        return
+    try:
+        await beheer.meldingen.async_test(msg["dienst"])
+    except (ValueError, HomeAssistantError, vol.Invalid) as err:
+        connection.send_error(msg["id"], "versturen_mislukt", str(err))
+        return
+    connection.send_result(msg["id"])
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     beheer = Beheer(hass)
     await beheer.async_start()
     entry.runtime_data = beheer
-    entry.async_on_unload(beheer.stop)
+    entry.async_on_unload(beheer.async_stop)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     versie = (await async_get_integration(hass, DOMAIN)).version

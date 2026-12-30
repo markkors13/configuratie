@@ -1,8 +1,8 @@
 # Configuratie
 
 Home Assistant-integratie voor instellingen die meerdere eigen integraties
-delen. Nu zijn dat de tarieven van stroom, teruglevering, gas en water. Je vult ze
-in het zijbalkpaneel in (alleen voor beheerders).
+delen: de tarieven van stroom, teruglevering, gas en water, en welke telefoon welke
+melding krijgt. Je stelt ze in het zijbalkpaneel in (alleen voor beheerders).
 
 ## Tarieven
 
@@ -20,6 +20,21 @@ Vaste kosten mogen negatief zijn (vermindering energiebelasting). Leeg betekent
 "niet bekend", niet nul. Daarnaast is er een maandbedrag voor stroom en gas samen
 en voor water, eventueel met een ingangsdatum.
 
+## Meldingen
+
+In het tabblad **Meldingen** staan alle telefoons met de Home Assistant-app en
+per integratie haar meldingen. Je vinkt per telefoon aan wat hij krijgt en stuurt
+er een testmelding naartoe.
+
+- Een nieuwe telefoon krijgt niets tot je hem aanzet.
+- Een nieuwe soort melding gaat aan voor telefoons die al iets van die
+  integratie krijgen.
+- Een melding die geen enkele telefoon krijgt, verschijnt in Home Assistant.
+- Keuzes die eerder in de Laadplanner, Warmtepomp of Woning stonden, worden één
+  keer overgenomen.
+
+Wanneer een melding ontstaat, stel je in de integratie zelf in.
+
 ## Sensoren
 
 `sensor.totale_stroomprijs`, `sensor.totale_gasprijs`,
@@ -35,13 +50,20 @@ oud tarief aanpast.
 Integraties lezen `hass.data["configuratie"]`:
 
 ```python
-{"versie": 1, "tarieven": {"stroom": [...], ...}, "maandbedragen": {...}}
+{"versie": 1, "tarieven": {"stroom": [...], ...}, "maandbedragen": {...},
+ "ontvangers": functie(domein, soort)}
 ```
 
 De vorm staat in `tarieven.py`. Ontbreekt Configuratie, dan horen ze hun eigen
 instelling te gebruiken. [Energie](https://github.com/markkors13/energie) (vanaf
 0.6.0) en de [Laadplanner](https://github.com/markkors13/laadplanner) (vanaf
 0.9.0) doen dat.
+
+`ontvangers` geeft de notify-diensten voor een melding. Een integratie meldt haar
+soorten aan in `hass.data["configuratie_meldingen"]`; de vorm staat in
+`meldingen.py`. De Laadplanner (vanaf 0.10.0), de
+[Warmtepomp](https://github.com/markkors13/warmtepomp) (vanaf 0.11.0) en
+[Woning](https://github.com/markkors13/woning) (vanaf 0.7.0) doen dat.
 
 ## Installeren
 
@@ -58,7 +80,7 @@ pip install -r requirements_test.txt
 pytest
 ```
 
-De tests dekken `tarieven.py` en draaien zonder Home Assistant.
+De tests dekken `tarieven.py` en `meldingen.py` en draaien zonder Home Assistant.
 
 ## Licentie
 
