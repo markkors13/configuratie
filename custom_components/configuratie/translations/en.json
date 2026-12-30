@@ -1,0 +1,16 @@
+{
+  "config": {
+    "abort": {
+      "single_instance_allowed": "Configuratie is already set up."
+    },
+    "error": {
+      "sensoren_bezet": "These sensors already exist: {bezet}. First delete the helper or integration that creates them; their history is kept and continues afterwards."
+    },
+    "step": {
+      "user": {
+        "title": "Add Configuratie",
+        "description": "Configuratie creates sensors for the price of electricity, feed-in, gas and water. You enter the rates in the Configuratie panel afterwards."
+      }
+    }
+  }
+}

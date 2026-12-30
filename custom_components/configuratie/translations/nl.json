@@ -1,0 +1,16 @@
+{
+  "config": {
+    "abort": {
+      "single_instance_allowed": "Configuratie is al ingesteld."
+    },
+    "error": {
+      "sensoren_bezet": "Deze sensoren bestaan al: {bezet}. Verwijder eerst de helper of integratie die ze maakt; de historie blijft bewaard en loopt daarna door."
+    },
+    "step": {
+      "user": {
+        "title": "Configuratie toevoegen",
+        "description": "Configuratie maakt sensoren voor de prijs van stroom, teruglevering, gas en water. De tarieven vul je daarna in het paneel Configuratie in."
+      }
+    }
+  }
+}
