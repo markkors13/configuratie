@@ -59,11 +59,12 @@ const SENSORGROEPEN = {
   net: ["Net en huis"],
   zon: ["Zonnepanelen"],
   verwachting: ["Zonverwachting per dag"],
+  water: ["Water"],
   weer: ["Weer"],
   laadplanner: ["Van de Laadplanner", "Stel je in bij de opties van de Laadplanner. De andere integraties gaan vanzelf mee."],
   warmtepomp: ["Van de Warmtepomp", "Stel je in bij de opties van de Warmtepomp. De andere integraties gaan vanzelf mee."],
 };
-const EENHEDEN = { vermogen: ["W", "kW"], stroom: ["A"], energie: ["Wh", "kWh", "MWh"] };
+const EENHEDEN = { vermogen: ["W", "kW"], stroom: ["A"], energie: ["Wh", "kWh", "MWh"], water: ["m³", "L"], doorstroming: ["L/min", "L/h", "m³/h"] };
 const CONTRACTEN = { energie: "Stroom en gas samen", water: "Water" };
 
 class ConfiguratiePanel extends HTMLElement {

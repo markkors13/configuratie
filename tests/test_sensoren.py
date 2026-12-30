@@ -122,6 +122,21 @@ def test_eenheid_moet_passen():
     assert not past("ampere", "sensor.a", "A", None)
 
 
+def test_watermeter_overnemen_en_koppelen(inst):
+    inst["energie"]["data"] |= {"water_totaal": "sensor.w", "water_doorstroming": "sensor.wd"}
+    w = {}
+    vul_aan(w, inst)
+    assert (w["water_totaal"], w["water_doorstroming"]) == ("sensor.w", "sensor.wd")
+    # Woning had hem nog niet: pas na Gelijkmaken.
+    assert "water_totaal" not in inst["woning"]["data"]
+    assert _gebruik(w, inst, "water_totaal") == {"energie": True, "woning": False}
+    assert maak_gelijk(w, inst, "water_totaal", "woning") == {"woning"}
+    assert wijzig(w, inst, "water_totaal", "sensor.w2") == {"energie", "woning"}
+    assert inst["woning"]["data"]["water_totaal"] == "sensor.w2"
+    assert past("water", "sensor.a", "m³", "m³") and not past("water", "sensor.a", "L", "m³")
+    assert past("doorstroming", "sensor.a", "L/min", None) and not past("doorstroming", "sensor.a", "m³", None)
+
+
 def test_velden_uniek():
     velden = [(v.domein, v.plek, v.sleutel) for r in ROLLEN.values() for v in r.velden if not v.lijst]
     assert len(velden) == len(set(velden))

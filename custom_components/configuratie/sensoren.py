@@ -85,6 +85,10 @@ ROLLEN: dict[str, Rol] = {
         "Opbrengst zonnepanelen", "zon", "energie",
         (Veld("zonnepanelen", "pv_energie"), Veld("woning", "energie_zon")),
     ),
+    "water_totaal": Rol("Watermeter: stand", "water", "water", _v("water_totaal", "energie", "woning")),
+    "water_doorstroming": Rol(
+        "Watermeter: doorstroming", "water", "doorstroming", _v("water_doorstroming", "energie", "woning")
+    ),
     "weer": Rol("Weer", "weer", "weer", _v("weer", "warmtepomp", "woning")),
     "zon_dag_1": Rol(
         "Vandaag", "verwachting", "energie", (*_SOLCAST, Veld("woning", "zon_verwacht"))
@@ -106,7 +110,13 @@ ROLLEN: dict[str, Rol] = {
     "energie_koelen": _van("warmtepomp", "energie_koelen", "Energie koelen", Veld("woning", "energie_koelen")),
 }
 
-EENHEDEN = {"vermogen": ("W", "kW"), "stroom": ("A",), "energie": ("Wh", "kWh", "MWh")}
+EENHEDEN = {
+    "vermogen": ("W", "kW"),
+    "stroom": ("A",),
+    "energie": ("Wh", "kWh", "MWh"),
+    "water": ("m³", "L"),
+    "doorstroming": ("L/min", "L/h", "m³/h"),
+}
 
 
 def _lees(instellingen: Instellingen, veld: Veld) -> Any:

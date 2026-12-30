@@ -39,7 +39,7 @@ Wanneer een melding ontstaat, stel je in de integratie zelf in.
 
 In het tabblad **Sensoren** kies je één keer de sensoren die meerdere integraties
 gebruiken: netvermogen, vermogen en stroom per fase, hoofdzekering, thuisverbruik,
-zonnepanelen, zonverwachting en weer.
+zonnepanelen, zonverwachting, watermeter en weer.
 
 - Elke integratie houdt haar eigen instelling en werkt dus ook zonder
   Configuratie. Wijzig je een gedeelde sensor, dan past Configuratie hem aan in de
